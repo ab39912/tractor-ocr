@@ -1,0 +1,38 @@
+{"manual_id": "emax-20s", "q": "What does the charge warning lamp mean?", "pages": [30, 31], "must_contain": ["charg"]}
+{"manual_id": "emax-20s", "q": "The light with the oil can just came on, what do I do?", "pages": [30, 31, 48]}
+{"manual_id": "emax-20s", "q": "How often should I change the engine oil?", "pages": [54, 55, 66]}
+{"manual_id": "emax-20s", "q": "What type of engine oil should I use?", "pages": [54, 55, 67]}
+{"manual_id": "emax-20s", "q": "How much oil does the engine hold?", "pages": [67]}
+{"manual_id": "emax-20s", "q": "How do I start the engine?", "pages": [44], "must_contain": ["parking brake"]}
+{"manual_id": "emax-20s", "q": "How long should I let the engine idle after starting?", "pages": [45], "must_contain": ["5"]}
+{"manual_id": "emax-20s", "q": "Engine cranks but won't start", "pages": [70]}
+{"manual_id": "emax-20s", "q": "Starter motor doesn't turn when I turn the key", "pages": [70]}
+{"manual_id": "emax-20s", "q": "How do I engage four wheel drive?", "pages": [37]}
+{"manual_id": "emax-20s", "q": "What speed does the mid PTO run at?", "pages": [39], "must_contain": ["2,000", "2000"]}
+{"manual_id": "emax-20s", "q": "Why won't the engine start with the PTO switch on?", "pages": [38, 70]}
+{"manual_id": "emax-20s", "q": "How do I make the tractor go forward and backward?", "pages": [34, 35]}
+{"manual_id": "emax-20s", "q": "How do I use the differential lock?", "pages": [36]}
+{"manual_id": "emax-20s", "q": "How do I set the parking brake?", "pages": [35]}
+{"manual_id": "emax-20s", "q": "What does the hour meter show?", "pages": [27, 28]}
+{"manual_id": "emax-20s", "q": "How do I open the hood?", "pages": [52]}
+{"manual_id": "emax-20s", "q": "What should I check every day before using the tractor?", "pages": [52, 53, 75]}
+{"manual_id": "emax-20s", "q": "How do I check the coolant level?", "pages": [53]}
+{"manual_id": "emax-20s", "q": "How do I clean the radiator?", "pages": [54]}
+{"manual_id": "emax-20s", "q": "How do I clean the fuel filter?", "pages": [58, 59]}
+{"manual_id": "emax-20s", "q": "Where are the grease points?", "pages": [60, 67]}
+{"manual_id": "emax-20s", "q": "How do I jump start the tractor?", "pages": [61]}
+{"manual_id": "emax-20s", "q": "What battery does it use?", "pages": [60, 61]}
+{"manual_id": "emax-20s", "q": "A fuse blew, how do I replace it?", "pages": [62]}
+{"manual_id": "emax-20s", "q": "My headlight doesn't work", "pages": [63]}
+{"manual_id": "emax-20s", "q": "How tight should the fan belt be?", "pages": [64], "must_contain": ["15.4", "6 ~ 7", "6-7"]}
+{"manual_id": "emax-20s", "q": "What tire pressure should I run?", "pages": [65]}
+{"manual_id": "emax-20s", "q": "How do I adjust the brake pedal play?", "pages": [63]}
+{"manual_id": "emax-20s", "q": "How should I store the tractor for the winter?", "pages": [68]}
+{"manual_id": "emax-20s", "q": "How do I hook up a rotary tiller?", "pages": [49, 50, 51]}
+{"manual_id": "emax-20s", "q": "Is it safe to drive across a steep hill?", "pages": [13, 46, 47]}
+{"manual_id": "emax-20s", "q": "How do I load the tractor onto a truck?", "pages": [47]}
+{"manual_id": "emax-20s", "q": "How do I adjust the seat?", "pages": [11, 37, 38]}
+{"manual_id": "emax-20s", "q": "Hydraulic lift won't raise the implement", "pages": [72]}
+{"manual_id": "emax-20s", "q": "What is the price of a new eMax 20S?", "out_of_scope": true}
+{"manual_id": "emax-20s", "q": "Can I install a cab and air conditioning on it?", "out_of_scope": true}
+{"manual_id": "emax-20s", "q": "What's the best way to plant corn?", "out_of_scope": true}
