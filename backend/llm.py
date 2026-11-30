@@ -27,7 +27,7 @@ def provider() -> str:
 
 
 def _post(url: str, headers: dict, body: dict, timeout: int = 60) -> dict:
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"User-Agent": "tractor-support-bot/1.0", **headers}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
@@ -64,7 +64,7 @@ def transcribe_page(png_bytes: bytes, max_tokens: int = 3000) -> str:
 
 
 def _open_stream(url: str, headers: dict, body: dict, timeout: int = 90):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"User-Agent": "tractor-support-bot/1.0", **headers}, method="POST")
     try:
         return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
@@ -120,7 +120,7 @@ def chat_stream(system: str, messages: list[dict], max_tokens: int = 800):
         return
     if p == "openai":
         resp = _open_stream(
-            "https://api.openai.com/v1/chat/completions",
+            os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
             {"Authorization": f'Bearer {os.environ["OPENAI_API_KEY"]}', "content-type": "application/json"},
             {"model": os.environ.get("OPENAI_MODEL", config.OPENAI_MODEL), "max_tokens": max_tokens,
              "temperature": 0, "stream": True,
@@ -146,7 +146,7 @@ def chat(system: str, messages: list[dict], max_tokens: int = 800) -> str:
         return "".join(b.get("text", "") for b in data.get("content", []))
     if p == "openai":
         data = _post(
-            "https://api.openai.com/v1/chat/completions",
+            os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
             {"Authorization": f'Bearer {os.environ["OPENAI_API_KEY"]}', "content-type": "application/json"},
             {"model": os.environ.get("OPENAI_MODEL", config.OPENAI_MODEL), "max_tokens": max_tokens,
              "temperature": 0, "messages": [{"role": "system", "content": system}] + messages},

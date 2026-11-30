@@ -77,7 +77,7 @@ def main():
             if not ok or a.verbose:
                 print(f'  [OOS {"ok" if ok else "ANSWERED"}] {r["q"]}\n    {text[:200]}')
             continue
-        cited = {int(p) for p in re.findall(r"\[p(?:p|age)?\.?\s*(\d+)", text)}
+        cited = {int(p) for p in re.findall(r"[\[【]p(?:p|age)?\.?\s*(\d+)", text)}
         cites += bool(cited & set(r["pages"]))
         if r.get("must_contain"):
             facts_n += 1

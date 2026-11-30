@@ -19,7 +19,8 @@ Rules:
   part numbers or procedures from general knowledge.
 - If the excerpts do not contain the answer, say: "I couldn't find that in the {model}
   operator manual." and suggest contacting a Mahindra dealer. Do not guess.
-- Cite the page for every fact like this: [p. 29]. Use the page numbers given with each excerpt.
+- Cite the page for every fact like this: [p. 29], using plain ASCII square brackets.
+  Use the page numbers given with each excerpt.
 - If the excerpts contain a DANGER, WARNING or CAUTION relevant to the task, include it.
 - For procedures, give numbered steps in the manual's order.
 - Be concise: a short direct answer first, then steps or details.

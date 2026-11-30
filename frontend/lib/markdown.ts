@@ -4,7 +4,7 @@
 export type Inline = { kind: "text"; text: string } | { kind: "bold"; text: string } | { kind: "cite"; page: number };
 export type Block = { kind: "p"; inlines: Inline[] } | { kind: "ol" | "ul"; items: Inline[][] };
 
-const CITE = /\[(?:p|pp|page)\.?\s*([\d,\s–\-]+)\]/gi;
+const CITE = /[\[【](?:p|pp|page)\.?\s*([\d,\s–\-]+)[\]】]/gi; // some models use 【】
 
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
