@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Tractor Support Assistant",
+  title: "TractChat",
   description: "Answers from Mahindra tractor operator manuals, with page references.",
 };
 

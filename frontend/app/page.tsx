@@ -1,8 +1,9 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
 import Answer from "@/components/Answer";
-import PageViewer from "@/components/PageViewer";
+import PageSheet from "@/components/PageSheet";
 import { hasSafetyNote } from "@/lib/markdown";
 import { readNdjson } from "@/lib/stream";
 import type { ManualOption, Message } from "@/lib/types";
@@ -27,7 +28,7 @@ export default function ChatPage() {
   const [viewer, setViewer] = useState<{ manualId: string; page: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const logRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLElement>(null);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
@@ -127,7 +128,7 @@ export default function ChatPage() {
     e.preventDefault();
     ask(input);
   };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       ask(input);
@@ -135,18 +136,24 @@ export default function ChatPage() {
   };
 
   const categories = Array.from(new Set(manuals.map((m) => m.category)));
+  const manualName = selected ? `the ${labelOf(selected)} operator manual` : "your tractor's operator manual";
 
   return (
     <div className="app">
-      <header className="top">
-        <div>
-          <h1>Tractor Support Assistant</h1>
-          <div className="sub">Answers from Mahindra operator manuals, with page references</div>
+      <header className="topbar glass">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2"
+              strokeLinecap="round" strokeLinejoin="round"><circle cx="7" cy="17" r="3" /><circle cx="18" cy="16" r="4" />
+              <path d="M10 17h4M5 14V8h7l2 4h4" /></svg>
+          </div>
+          <span className="brand-name">TractChat</span>
         </div>
         <div className="spacer" />
-        <label htmlFor="model" className="sub">Tractor</label>
-        <select id="model" value={selected} onChange={(e) => setSelected(e.target.value)}>
-          <option value="">Detect from question…</option>
+        {llm === "none" && <span className="badge">Excerpt mode</span>}
+        <label htmlFor="model" className="sr-only">Tractor model</label>
+        <select id="model" className="model-pill press" value={selected} onChange={(e) => setSelected(e.target.value)}>
+          <option value="">Choose tractor…</option>
           {categories.map((cat) => (
             <optgroup key={cat} label={cat}>
               {manuals.filter((m) => m.category === cat).map((m) => (
@@ -155,85 +162,82 @@ export default function ChatPage() {
             </optgroup>
           ))}
         </select>
-        {llm && <span className="badge">{llm === "none" ? "excerpt mode (no LLM key)" : `LLM: ${llm}`}</span>}
       </header>
 
-      <main className="body">
-        <section className="chat">
-          <div className="log" ref={logRef}>
-            {loadError && <div className="banner">{loadError}</div>}
-            {!messages.length && (
-              <div className="empty">
-                <p><strong>Ask anything covered in your tractor&apos;s operator manual.</strong></p>
-                <p>Every answer cites the manual page — click a page tag to see it.</p>
-                <div className="suggest">
-                  {SUGGESTIONS.map((s) => (
-                    <button key={s} type="button" onClick={() => ask(s)}>{s}</button>
-                  ))}
-                </div>
-              </div>
-            )}
+      <main className={`thread ${viewer ? "with-sheet" : ""}`} ref={logRef}>
+        <div className="intro">
+          <h1>Ask your manual</h1>
+          <p>Every answer comes from {manualName}, with the page it came from.</p>
+        </div>
 
-            {messages.map((m) =>
-              m.role === "user" ? (
-                <div key={m.id} className="msg user"><div className="bubble">{m.content}</div></div>
-              ) : (
-                <div key={m.id} className="msg bot">
-                  <div className={`bubble ${hasSafetyNote(m.content) ? "safety" : ""}`}>
-                    {m.content ? (
-                      <Answer text={m.content}
-                        onCite={(page) => m.manualId && setViewer({ manualId: m.manualId, page })} />
-                    ) : m.pending ? (
-                      <span className="typing">Looking it up in the manual…</span>
-                    ) : null}
-                    {m.error && <p className="error">Something went wrong: {m.error}</p>}
+        {loadError && <div className="banner">{loadError}</div>}
 
-                    {!m.pending && !!m.sources?.length && (
-                      <details className="sources">
-                        <summary>{m.sources.length} manual sections used</summary>
-                        <ul>
-                          {m.sources.map((s) => (
-                            <li key={s.id}>
-                              {s.heading} —{" "}
-                              {s.pages.map((p) => (
-                                <button key={p} type="button" className="cite"
-                                  onClick={() => setViewer({ manualId: s.manual_id, page: p })}>p. {p}</button>
-                              ))}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-
-                    {!m.pending && !m.error && m.mode !== "clarify" && (
-                      <div className="feedback">
-                        <span>Helpful?</span>
-                        <button type="button" aria-pressed={m.rating === "up"} onClick={() => sendFeedback(m, "up")}>👍</button>
-                        <button type="button" aria-pressed={m.rating === "down"} onClick={() => sendFeedback(m, "down")}>👎</button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ),
-            )}
+        {!messages.length && (
+          <div className="suggest">
+            {SUGGESTIONS.map((s) => (
+              <button key={s} type="button" className="chip press" onClick={() => ask(s)}>{s}</button>
+            ))}
           </div>
+        )}
 
-          <form className="composer" onSubmit={onSubmit}>
-            <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey}
-              placeholder="e.g. What does the charge warning lamp mean?" aria-label="Your question" />
-            {busy ? (
-              <button type="button" className="stop" onClick={() => abortRef.current?.abort()}>Stop</button>
-            ) : (
-              <button type="submit" disabled={!input.trim()}>Ask</button>
-            )}
-          </form>
-        </section>
+        {messages.map((m) =>
+          m.role === "user" ? (
+            <div key={m.id} className="bubble-user">{m.content}</div>
+          ) : (
+            <section key={m.id} className={`answer ${hasSafetyNote(m.content) ? "safety" : ""}`} aria-live="polite">
+              {m.content ? (
+                <Answer text={m.content} onCite={(page) => m.manualId && setViewer({ manualId: m.manualId, page })} />
+              ) : m.pending ? (
+                <p className="typing">Looking it up in the manual…</p>
+              ) : null}
+              {m.error && <p className="error">Something went wrong: {m.error}</p>}
 
-        {viewer && (
-          <PageViewer manualId={viewer.manualId} label={labelOf(viewer.manualId)} page={viewer.page}
-            onPage={(page) => setViewer({ ...viewer, page })} onClose={() => setViewer(null)} />
+              {!m.pending && !!m.sources?.length && (
+                <details className="sources">
+                  <summary>{m.sources.length} manual sections used</summary>
+                  <ul>
+                    {m.sources.map((s) => (
+                      <li key={s.id}>
+                        <span>{s.heading}</span>
+                        {s.pages.map((p) => (
+                          <button key={p} type="button" className="cite press"
+                            onClick={() => setViewer({ manualId: s.manual_id, page: p })}>p. {p}</button>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
+              {!m.pending && !m.error && m.mode !== "clarify" && (
+                <div className="feedback">
+                  <span>Was this helpful?</span>
+                  <button type="button" className="pill press" aria-pressed={m.rating === "up"} onClick={() => sendFeedback(m, "up")}>Yes</button>
+                  <button type="button" className="pill press" aria-pressed={m.rating === "down"} onClick={() => sendFeedback(m, "down")}>No</button>
+                </div>
+              )}
+            </section>
+          ),
         )}
       </main>
+
+      <form className={`composer glass ${viewer ? "with-sheet" : ""}`} onSubmit={onSubmit}>
+        <label htmlFor="q" className="sr-only">Your question</label>
+        <input id="q" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey}
+          placeholder="Ask about your tractor" autoComplete="off" />
+        {busy ? (
+          <button type="button" className="send stop press" onClick={() => abortRef.current?.abort()}>Stop</button>
+        ) : (
+          <button type="submit" className="send press" disabled={!input.trim()}>Ask</button>
+        )}
+      </form>
+
+      <AnimatePresence>
+        {viewer && (
+          <PageSheet key="sheet" manualId={viewer.manualId} label={labelOf(viewer.manualId)} page={viewer.page}
+            onPage={(page) => setViewer({ ...viewer, page })} onClose={() => setViewer(null)} />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

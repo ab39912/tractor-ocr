@@ -27,6 +27,9 @@ Rules:
 - Excerpts come from OCR of scanned pages and may contain recognition errors; read past
   obvious typos but do not invent numbers that are unreadable."""
 
+LLM_DOWN_NOTE = ("The answer writer isn't available right now, so here are the most relevant "
+                 "lines from the manual:\n")
+
 # below these, retrieval is treated as "nothing relevant found"
 MIN_BM25 = 1.0
 MIN_VECTOR = 0.15
@@ -120,7 +123,8 @@ class SupportBot:
             try:
                 text = llm.chat(prep["system"], prep["messages"]).strip()
             except llm.LLMError as e:
-                text = f"(LLM unavailable: {e})\n\n" + self._extractive(question, prep["hits"])
+                print(f"[LLM error] {e}", flush=True)
+                text = LLM_DOWN_NOTE + self._extractive(question, prep["hits"], header=False)
                 mode = "none"
         return {"answer": text, "mode": mode, "manual_id": prep["manual_id"], "needs_model": False,
                 "sources": prep["sources"]}
@@ -145,7 +149,8 @@ class SupportBot:
                 for piece in llm.chat_stream(prep["system"], prep["messages"]):
                     yield {"type": "delta", "text": piece}
             except llm.LLMError as e:
-                yield {"type": "delta", "text": f"\n\n(LLM unavailable: {e})\n\n" + self._extractive(question, prep["hits"])}
+                print(f"[LLM error] {e}", flush=True)
+                yield {"type": "delta", "text": "\n\n" + LLM_DOWN_NOTE + self._extractive(question, prep["hits"], header=False)}
         yield {"type": "done"}
 
     @staticmethod
@@ -173,7 +178,7 @@ class SupportBot:
         return msgs
 
     @staticmethod
-    def _extractive(question: str, hits: list[dict], max_sents: int = 5) -> str:
+    def _extractive(question: str, hits: list[dict], max_sents: int = 5, header: bool = True) -> str:
         """No-LLM mode: return the most relevant sentences from the top passages, with pages."""
         q = set(tokenize(question))
         scored = []
@@ -189,8 +194,8 @@ class SupportBot:
             h = hits[0]
             return f'From "{h["heading"]}" [p. {h["pages"][0]}]:\n{h["text"][:600]}…'
         lines = [f'- {s} [p. {h["pages"][0]}]' for _, s, h in scored[:max_sents]]
-        return ("Here's what the manual says (no LLM key configured, so these are direct excerpts):\n"
-                + "\n".join(lines))
+        intro = "Here are the most relevant lines from the manual:\n" if header else ""
+        return intro + "\n".join(lines)
 
 
 def main():
