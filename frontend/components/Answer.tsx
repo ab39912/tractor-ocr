@@ -35,8 +35,17 @@ export default function Answer({ text, onCite }: Props) {
         return (
           <List key={i}>
             {b.items.map((item, j) => (
-              <li key={j}>
-                <Inlines items={item} onCite={onCite} />
+              <li key={j} data-n={b.kind === "ol" ? item.n || j + 1 : undefined}>
+                <Inlines items={item.inlines} onCite={onCite} />
+                {item.children.length > 0 && (
+                  <ul className="sub">
+                    {item.children.map((c, k) => (
+                      <li key={k}>
+                        <Inlines items={c} onCite={onCite} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </List>

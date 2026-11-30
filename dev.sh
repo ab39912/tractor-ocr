@@ -13,11 +13,21 @@ fi
 
 # Clear leftovers from an earlier run (another terminal, or one paused with Ctrl+Z).
 # uvicorn --reload and next dev each start a child process that holds the port, so match those too.
-for pat in "uvicorn api:app" "multiprocessing.spawn" "next-server" "next dev"; do
-  pkill -f "$pat" 2>/dev/null || true
+PATTERNS=("uvicorn api:app" "multiprocessing.spawn" "next-server" "next dev")
+for pat in "${PATTERNS[@]}"; do
+  pkill -CONT -f "$pat" 2>/dev/null || true   # wake processes paused with Ctrl+Z so they can exit
+  pkill -TERM -f "$pat" 2>/dev/null || true
 done
-sleep 1
+sleep 2
+for pat in "${PATTERNS[@]}"; do
+  pkill -KILL -f "$pat" 2>/dev/null || true   # anything still alive: force it
+done
+# the old processes can take a few seconds to shut down: wait up to ~10 s for both ports
 for port in 8000 3000; do
+  for i in $(seq 20); do
+    python -c "import socket,sys; sys.exit(socket.socket().connect_ex(('127.0.0.1', $port)) != 0)" || break
+    sleep 0.5
+  done
   if python -c "import socket,sys; sys.exit(socket.socket().connect_ex(('127.0.0.1', $port)) != 0)"; then
     echo "Port $port is still in use. Close other terminals running the app, or restart the codespace."
     exit 1

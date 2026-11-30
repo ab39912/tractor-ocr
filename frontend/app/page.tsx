@@ -61,6 +61,12 @@ export default function ChatPage() {
           body: JSON.stringify({ question, manual_id: selected || null, history }),
           signal: ctrl.signal,
         });
+        if (res.status === 429) {
+          // per-visitor limit: show the friendly message as the reply, not as an error
+          const e = await res.json().catch(() => ({ error: "Too many questions for now. Please try again later." }));
+          update(botId, { pending: false, content: e.error, mode: "clarify" });
+          return;
+        }
         if (!res.ok || !res.body) {
           const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
           throw new Error(err.error || `HTTP ${res.status}`);
@@ -91,14 +97,36 @@ export default function ChatPage() {
 
   // load the model list once; support demo links like /?q=How+do+I+engage+4WD
   useEffect(() => {
-    fetch("/backend/models")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: { llm: string; models: ManualOption[] }) => {
-        setManuals(d.models);
-        setLlm(d.llm);
-        if (d.models.length === 1) setSelected(d.models[0].manual_id);
-      })
-      .catch(() => setLoadError("Can't reach the answer service on port 8000. Is ./dev.sh running?"));
+    // A free hosted backend sleeps when idle and takes up to a minute to wake: keep retrying
+    // for ~2 minutes, telling the visitor what is happening, before giving up.
+    let cancelled = false;
+    const load = async () => {
+      const started = Date.now();
+      for (let attempt = 0; !cancelled; attempt++) {
+        try {
+          const r = await fetch("/backend/models", { cache: "no-store" });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d: { llm: string; models: ManualOption[] } = await r.json();
+          if (cancelled) return;
+          setManuals(d.models);
+          setLlm(d.llm);
+          setLoadError(null);
+          if (d.models.length === 1) setSelected(d.models[0].manual_id);
+          return;
+        } catch {
+          if (Date.now() - started > 120_000) {
+            setLoadError("The answer service isn't responding. Please refresh the page in a minute.");
+            return;
+          }
+          if (attempt >= 1) setLoadError("Starting the answer service… this can take up to a minute after it has been idle.");
+          await new Promise((res) => setTimeout(res, 4000));
+        }
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const demoAsked = useRef(false);
@@ -170,7 +198,9 @@ export default function ChatPage() {
           <p>Every answer comes from {manualName}, with the page it came from.</p>
         </div>
 
-        {loadError && <div className="banner">{loadError}</div>}
+        {loadError && (
+          <div className={`banner ${loadError.startsWith("Starting") ? "info" : ""}`} role="status">{loadError}</div>
+        )}
 
         {!messages.length && (
           <div className="suggest">

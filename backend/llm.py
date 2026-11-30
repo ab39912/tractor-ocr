@@ -34,33 +34,73 @@ def _post(url: str, headers: dict, body: dict, timeout: int = 60) -> dict:
     except urllib.error.HTTPError as e:
         raise LLMError(f"{e.code}: {e.read().decode(errors='replace')[:500]}") from e
     except urllib.error.URLError as e:
-        raise LLMError(str(e)) from e
+        raise LLMError(f"network: {e}") from e
+    except (TimeoutError, OSError) as e:          # slow or dropped connection
+        raise LLMError(f"timeout: no response within {timeout}s ({type(e).__name__})") from e
 
 
 TRANSCRIBE_PROMPT = """This is a page from a tractor operator's manual. Transcribe ALL text on the page.
-- Reproduce tables as Markdown tables, keeping every row, column header, value and unit.
-- For maintenance schedules with tick marks per hour interval, write each item with its interval(s)
-  in words, e.g. "Engine oil | Replace | first at 50 h, then every 200 h or 12 months".
+
+MAINTENANCE / SERVICE SCHEDULE GRIDS (columns of hour intervals with symbols such as ○ ● △ ★ or ✓):
+- Do NOT reproduce the grid as a table: the symbols lose their column alignment.
+- First copy the symbol legend (e.g. "○ = check, top-off or adjust; ● = replace; △ = clean or wash").
+- Then write ONE line per item, reading each row slowly from left to right and naming the column
+  header (hour value) above every symbol, for example:
+  "- Air cleaner element: clean at 100, 200, 400 h; check at 250 h; replace at 500 h. (P 58)"
+  "- Engine oil & cartridge: replace at 50, 300, 550 h. Comment: Replace every 250 hours or 12 months after first 50 hours. (P 53, 56)"
+- If a row has text spanning the columns instead of symbols, copy that text for the item.
+- Include each item's Comment and Remarks/page columns.
+
+OTHER TABLES (specifications, capacities, troubleshooting): reproduce as Markdown tables, keeping every
+row, header, value and unit.
+
+Also:
+- Use Markdown headings (##) for the page's section titles.
 - For diagrams, list each callout label, and one line describing what the diagram shows.
-- Keep headings, DANGER/WARNING/CAUTION boxes and page references.
+- Keep DANGER/WARNING/CAUTION boxes and page references.
 - Do not add information that is not on the page. Write [illegible] for unreadable values.
 Output only the transcription."""
 
 
-def transcribe_page(png_bytes: bytes, max_tokens: int = 3000) -> str:
-    """Vision transcription of one page image (used for tables/diagrams OCR garbles)."""
+def transcribe_page(image_bytes: bytes, mime: str = "image/png", max_tokens: int = 8000) -> str:
+    """Vision transcription of one page image (tables/diagrams that OCR garbles).
+
+    Uses VISION_API_KEY / VISION_BASE_URL / VISION_MODEL when VISION_API_KEY is set (e.g. Gemini's
+    free tier), otherwise the answer provider (Anthropic or OpenAI-compatible)."""
     import base64
-    b64 = base64.b64encode(png_bytes).decode()
+    b64 = base64.b64encode(image_bytes).decode()
+    if os.environ.get("VISION_API_KEY"):
+        base = os.environ.get("VISION_BASE_URL", config.VISION_BASE_URL).rstrip("/")
+        body = {"model": os.environ.get("VISION_MODEL", config.VISION_MODEL), "max_tokens": max_tokens,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": "You transcribe technical documents exactly."},
+                    {"role": "user", "content": [
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                        {"type": "text", "text": TRANSCRIBE_PROMPT}]}]}
+        if "generativelanguage.googleapis.com" in base:
+            # transcription needs no "thinking"; 2.5 models can turn it off, newer ones only lower it
+            default = "none" if body["model"].startswith("gemini-2.5") else "low"
+            effort = os.environ.get("VISION_REASONING", default)
+            if effort != "omit":
+                body["reasoning_effort"] = effort
+        data = _post(f"{base}/chat/completions",
+                     {"Authorization": f'Bearer {os.environ["VISION_API_KEY"]}', "content-type": "application/json"},
+                     body, timeout=int(os.environ.get("VISION_TIMEOUT", "240")))
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        if not text.strip():
+            raise LLMError("empty transcription")
+        return text
     p = provider()
     if p == "anthropic":
-        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64}},
+        content = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
                    {"type": "text", "text": TRANSCRIBE_PROMPT}]
         return chat("You transcribe technical documents exactly.", [{"role": "user", "content": content}], max_tokens)
     if p == "openai":
-        content = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+        content = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
                    {"type": "text", "text": TRANSCRIBE_PROMPT}]
         return chat("You transcribe technical documents exactly.", [{"role": "user", "content": content}], max_tokens)
-    raise LLMError("Vision transcription needs ANTHROPIC_API_KEY or OPENAI_API_KEY")
+    raise LLMError("Vision transcription needs VISION_API_KEY (e.g. a free Gemini key)")
 
 
 def _open_stream(url: str, headers: dict, body: dict, timeout: int = 90):
@@ -70,7 +110,9 @@ def _open_stream(url: str, headers: dict, body: dict, timeout: int = 90):
     except urllib.error.HTTPError as e:
         raise LLMError(f"{e.code}: {e.read().decode(errors='replace')[:500]}") from e
     except urllib.error.URLError as e:
-        raise LLMError(str(e)) from e
+        raise LLMError(f"network: {e}") from e
+    except (TimeoutError, OSError) as e:          # slow or dropped connection
+        raise LLMError(f"timeout: no response within {timeout}s ({type(e).__name__})") from e
 
 
 def iter_sse_data(lines):

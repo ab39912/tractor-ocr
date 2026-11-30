@@ -20,7 +20,14 @@ Rules:
 - If the excerpts do not contain the answer, say: "I couldn't find that in the {model}
   operator manual." and suggest contacting a Mahindra dealer. Do not guess.
 - Cite the page for every fact like this: [p. 29], using plain ASCII square brackets.
-  Use the page numbers given with each excerpt.
+  Inside each excerpt, a marker like [p.35] shows where page 35 starts: cite the page whose
+  marker comes before the fact, not just the first page of the excerpt.
+- Maintenance intervals: when the manual states an interval in words (e.g. "Replace every 250 hours
+  or 12 months after first 50 hours"), give that wording. If an interval comes only from a
+  maintenance-schedule grid (a list of hour marks), add "please confirm in the maintenance schedule
+  on page N", because schedule grids can be misread. If the two disagree, trust the wording.
+- When the manual gives a reason, cause or consequence (e.g. "a broken fan belt can cause this;
+  stop the engine or it may overheat"), include it: owners need the why, not only the what.
 - If the excerpts contain a DANGER, WARNING or CAUTION relevant to the task, include it.
 - For procedures, give numbered steps in the manual's order.
 - Be concise: a short direct answer first, then steps or details.

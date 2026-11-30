@@ -1,0 +1,35 @@
+# Render Blueprint for the TractChat API (FastAPI). Render reads this when you create a
+# "Blueprint" from the repo. Secrets marked sync: false are asked for in the Render dashboard.
+services:
+  - type: web
+    name: tractchat-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python scripts/fetch_data.py && python retrieval.py
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # where the data package lives (see scripts/fetch_data.py)
+      - key: DATA_REPO
+        sync: false            # owner/repo, e.g. yourname/tractor-ocr
+      - key: DATA_TAG
+        value: data-v1
+      - key: GITHUB_TOKEN
+        sync: false            # only for a private repo: fine-grained token, Contents: read
+      # answer model (Groq, OpenAI-compatible)
+      - key: LLM_PROVIDER
+        value: openai
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: OPENAI_MODEL
+        value: openai/gpt-oss-120b
+      - key: OPENAI_API_KEY
+        sync: false
+      # keep memory inside the free plan's 512 MB; limit questions per visitor
+      - key: HI_DPI
+        value: "250"
+      - key: RATE_LIMIT
+        value: "30"

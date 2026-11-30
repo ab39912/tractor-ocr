@@ -13,14 +13,18 @@ Endpoints
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 import config
@@ -32,6 +36,41 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 bot = SupportBot()
 _feedback_lock = threading.Lock()
+
+# ---- per-visitor rate limit, so a public link can't use up the LLM quota -------------------
+RATE_LIMIT = int(os.environ.get("RATE_LIMIT", "30"))            # questions ...
+RATE_WINDOW = int(os.environ.get("RATE_WINDOW_SECONDS", "600"))  # ... per 10 minutes per visitor
+_hits: dict[str, deque] = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    # the Next.js server forwards the visitor's address; fall back to the direct peer
+    for h in ("x-client-ip", "x-forwarded-for"):
+        v = request.headers.get(h)
+        if v:
+            return v.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _rate_limited(request: Request) -> JSONResponse | None:
+    if RATE_LIMIT <= 0:
+        return None
+    ip, now = _client_ip(request), time.time()
+    with _hits_lock:
+        q = _hits[ip]
+        while q and now - q[0] > RATE_WINDOW:
+            q.popleft()
+        if len(q) >= RATE_LIMIT:
+            wait = int(RATE_WINDOW - (now - q[0])) + 1
+            return JSONResponse({"error": f"You've asked a lot of questions in a short time. "
+                                          f"Please try again in about {max(1, wait // 60)} min."},
+                                status_code=429, headers={"Retry-After": str(wait)})
+        q.append(now)
+        if len(_hits) > 5000:                       # forget old visitors
+            for k in [k for k, v in _hits.items() if not v or now - v[-1] > RATE_WINDOW]:
+                _hits.pop(k, None)
+    return None
 
 
 class Turn(BaseModel):
@@ -74,7 +113,9 @@ def models():
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
+    if (limited := _rate_limited(request)) is not None:
+        return limited
     result = bot.answer(*_args(req))
     result.pop("hits", None)
     for s in result.get("sources", []):
@@ -83,7 +124,9 @@ def chat(req: ChatRequest):
 
 
 @app.post("/api/chat/stream")
-def chat_stream(req: ChatRequest):
+def chat_stream(req: ChatRequest, request: Request):
+    if (limited := _rate_limited(request)) is not None:
+        return limited
     args = _args(req)
 
     def events():
@@ -94,14 +137,63 @@ def chat_stream(req: ChatRequest):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+HI_DPI = int(os.environ.get("HI_DPI", "300"))   # zoom images; ~250 keeps memory low on small servers
+_pdf_paths: dict[str, Path] = {}
+_render_lock = threading.Lock()
+
+
+def _pdf_for(manual_id: str) -> Path | None:
+    if not _pdf_paths:
+        for pdf in sorted(config.MANUALS_DIR.glob("*.pdf")):
+            m = config.manual_for_file(pdf.name)
+            if m and m["manual_id"] not in _pdf_paths:
+                _pdf_paths[m["manual_id"]] = pdf
+    return _pdf_paths.get(manual_id)
+
+
+def _image_file(folder: Path, page: int) -> Path | None:
+    for ext in (".jpg", ".png"):                  # deployed data uses JPEG, local ingest writes PNG
+        f = folder / f"{page}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def _send(path: Path) -> FileResponse:
+    media = "image/jpeg" if path.suffix == ".jpg" else "image/png"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/page/{manual_id}/{page}.png")
-def page_image(manual_id: str, page: int):
-    if not re.fullmatch(r"[a-z0-9\-]+", manual_id):
+def page_image(manual_id: str, page: int, hi: bool = False):
+    """Page image for the viewer. ?hi=1 returns a sharper version for zooming, drawn from the
+    PDF the first time it is asked for and kept in data/page_images_hi/."""
+    if not re.fullmatch(r"[a-z0-9\-]+", manual_id) or page < 1:
         raise HTTPException(404)
-    path = config.IMAGES_DIR / manual_id / f"{page}.png"
-    if not path.is_file():
+    if hi:
+        hi_dir = config.DATA_DIR / "page_images_hi" / manual_id
+        found = _image_file(hi_dir, page)
+        if found is None:
+            pdf = _pdf_for(manual_id)
+            if pdf is not None:
+                import pypdfium2 as pdfium
+                with _render_lock:
+                    doc = pdfium.PdfDocument(str(pdf))
+                    try:
+                        if page <= len(doc):
+                            hi_dir.mkdir(parents=True, exist_ok=True)
+                            found = hi_dir / f"{page}.jpg"
+                            img = doc[page - 1].render(scale=HI_DPI / 72).to_pil().convert("RGB")
+                            img.save(found, "JPEG", quality=85, optimize=True)
+                            del img
+                    finally:
+                        doc.close()
+        if found is not None:
+            return _send(found)
+    found = _image_file(config.IMAGES_DIR / manual_id, page)
+    if found is None:
         raise HTTPException(404)
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return _send(found)
 
 
 @app.post("/api/feedback")

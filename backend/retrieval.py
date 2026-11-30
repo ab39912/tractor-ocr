@@ -104,7 +104,7 @@ class VectorIndex:
             from sklearn.decomposition import TruncatedSVD
             from sklearn.feature_extraction.text import TfidfVectorizer
             self.kind = "tfidf-lsa"
-            self.vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, min_df=1, stop_words="english")
+            self.vec = TfidfVectorizer(ngram_range=(1, 1), sublinear_tf=True, min_df=2, stop_words="english", dtype=np.float32)
             X = self.vec.fit_transform(texts)
             k = max(2, min(256, X.shape[0] - 1, X.shape[1] - 1))
             self.svd = TruncatedSVD(n_components=k, random_state=0)
