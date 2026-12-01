@@ -10,6 +10,9 @@ on:
   pull_request:
   workflow_dispatch: {}
 
+permissions:
+  contents: read                 # read-only: enough to download the release file
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -24,6 +27,8 @@ jobs:
     env:
       DATA_REPO: ${{ github.repository }}
       DATA_TAG: data-v1
+      # lets fetch_data.py download the release file even when the repo is private
+      GITHUB_TOKEN: ${{ github.token }}
       # the storage tests also run against a real Postgres (the API tests use SQLite)
       TEST_DATABASE_URL: postgresql://tractchat:tractchat@localhost:5432/tractchat
     services:
@@ -37,9 +42,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U tractchat" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -66,9 +71,9 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "20"
 
