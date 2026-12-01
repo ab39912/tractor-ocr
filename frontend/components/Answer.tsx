@@ -25,6 +25,30 @@ export default function Answer({ text, onCite }: Props) {
   return (
     <>
       {parseBlocks(text).map((b, i) => {
+        if (b.kind === "hr") return <hr key={i} />;
+        if (b.kind === "table")
+          return (
+            <div key={i} className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {b.header.map((h, j) => (
+                      <th key={j} scope="col"><Inlines items={h} onCite={onCite} /></th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.rows.map((row, r) => (
+                    <tr key={r}>
+                      {row.map((c, j) => (
+                        <td key={j}><Inlines items={c} onCite={onCite} /></td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
         if (b.kind === "p")
           return (
             <p key={i}>

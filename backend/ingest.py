@@ -97,7 +97,9 @@ def ensure_thumbnails(pdf_path: Path, manual_id: str, n_pages: int):
     to render, so (re)create any that are missing instead of redoing OCR."""
     img_dir = config.IMAGES_DIR / manual_id
     img_dir.mkdir(parents=True, exist_ok=True)
-    missing = [i for i in range(n_pages) if not (img_dir / f"{i + 1}.png").exists()]
+    # a page image may be .png (made here) or .jpg (from the deploy data package)
+    missing = [i for i in range(n_pages)
+               if not (img_dir / f"{i + 1}.png").exists() and not (img_dir / f"{i + 1}.jpg").exists()]
     if not missing:
         return
     print(f"    rendering {len(missing)} page images (text from cache, no OCR needed)", flush=True)
@@ -107,6 +109,66 @@ def ensure_thumbnails(pdf_path: Path, manual_id: str, n_pages: int):
             pdf[i].render(scale=110 / 72).to_pil().save(img_dir / f"{i + 1}.png", optimize=True)
     finally:
         pdf.close()
+
+
+def _tesseract_available() -> bool:
+    try:
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:
+        return False
+
+
+def fix_rotated_pages(pdf_path: Path, manual_id: str, pages: list[dict]) -> int:
+    """Some pages (e.g. the 6065/6075 Routine Service Schedule) are printed sideways, so OCR reads
+    them as garbage. For each low-quality page, ask Tesseract which way the text runs; if it is
+    rotated and re-reading it upright gives better text, keep that text, remember the rotation
+    (the vision pass and the page viewer use it) and turn the page image upright.
+    A sideways page that was already sent to the vision model unrotated is queued again."""
+    todo = [p for p in pages if "osd_checked" not in p
+            and (p.get("ocr_text") if p["method"] == "vision" else p["text"]) is not None
+            and text_quality(p.get("ocr_text") or p["text"]) < config.VISION_QUALITY]
+    if not todo or not _tesseract_available():
+        return 0
+    fixed = 0
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        for p in todo:
+            p["osd_checked"] = True
+            page = pdf[p["page"] - 1]
+            try:
+                osd = pytesseract.image_to_osd(page.render(scale=150 / 72, grayscale=True).to_pil(),
+                                               config="--psm 0")
+                rot = int(re.search(r"Rotate: (\d+)", osd).group(1))
+            except Exception:
+                continue                                  # too little text to tell: leave it
+            # Only sideways (90/270): upside-down guesses on diagram pages were all wrong in testing.
+            if rot not in (90, 270):
+                continue
+            hi = page.render(scale=config.OCR_DPI / 72, grayscale=True).to_pil()
+            before = p.get("ocr_text") or p["text"]
+            after = pytesseract.image_to_string(hi.rotate(-rot, expand=True), config="--psm 3")
+            # A real sideways page (a schedule table) gives hundreds of words once upright; a
+            # diagram or decal page gives a handful, so require plenty of words AND better quality.
+            if len(re.findall(r"[A-Za-z]{3,}", after)) < 100 or text_quality(after) <= text_quality(before):
+                continue                                  # not convincingly sideways: keep as is
+            p["rotation"] = rot
+            p["quality"] = round(text_quality(after), 2)
+            if p["method"] == "vision":                   # transcribed sideways before: redo it
+                p["method"], p["text"] = "ocr", after
+                p.pop("ocr_text", None)
+            else:
+                p["text"] = after
+            for ext in (".png", ".jpg"):                  # page image upright for the viewer
+                f = config.IMAGES_DIR / manual_id / f"{p['page']}{ext}"
+                if f.exists():
+                    from PIL import Image
+                    Image.open(f).rotate(-rot, expand=True).save(f)
+            fixed += 1
+    finally:
+        pdf.close()
+    save_pages(manual_id, pages)
+    return fixed
 
 
 def save_pages(manual_id: str, pages: list[dict]):
@@ -181,6 +243,8 @@ def vision_all(manuals: dict, only: dict | None, max_pages: int | None, tables_o
             # sharper images help the model keep schedule-grid columns apart
             dpi = int(os.environ.get("VISION_DPI", "200"))
             img = docs[mid][p["page"] - 1].render(scale=dpi / 72).to_pil().convert("RGB")
+            if p.get("rotation"):
+                img = img.rotate(-p["rotation"], expand=True)   # sideways page: send it upright
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=85)
             for attempt in range(4):
@@ -352,6 +416,16 @@ def _line_key(line: str) -> str:
     return re.sub(r"[^a-z]", "", line.lower())
 
 
+SCHEDULE_TITLE = "Routine Service Schedule"
+
+
+def is_schedule_page(text: str) -> bool:
+    """A maintenance/service schedule table: many "Every N Hrs." entries or a row of hour columns."""
+    every = len(re.findall(r"(?i)every\s+\d{2,4}\s*(?:hrs|hours|h)\b", text))
+    hour_cols = len(re.findall(r"(?i)\b\d{2,4}\s*hrs?\.?", text))
+    return every >= 5 or hour_cols >= 15
+
+
 def build_sections(pages: list[dict]) -> list[dict]:
     """Walk pages in order; a heading starts a new section; sections carry page spans.
     Headings are prefixed with their chapter, e.g. "Troubleshooting › Engine System"."""
@@ -382,6 +456,14 @@ def build_sections(pages: list[dict]) -> list[dict]:
         if is_toc_page(lines):
             continue
         lines = [l for l in lines if _line_key(l) not in boilerplate]
+        # A service-schedule page (often a sideways table whose title banner OCR can't read):
+        # give it its own section so every piece is labelled "Routine Service Schedule > ...".
+        outer_chapter = None
+        if is_schedule_page(p["text"]) and not any(l.startswith("\x00") for l in lines):
+            if current["lines"]:
+                sections.append(current)
+            current = {"heading": SCHEDULE_TITLE, "lines": [], "pages": {p["page"]}}
+            outer_chapter, chapter = chapter, SCHEDULE_TITLE
         for pos, line in enumerate(lines):
             md_heading = line.startswith("\x00")
             line = line.lstrip("\x00").strip("*").strip()
@@ -401,6 +483,11 @@ def build_sections(pages: list[dict]) -> list[dict]:
             else:
                 current["lines"].append((p["page"], line))
                 current["pages"].add(p["page"])
+        if outer_chapter is not None:        # the schedule label applies to that page only
+            chapter = outer_chapter
+            if current["lines"]:
+                sections.append(current)
+            current = {"heading": chapter or "Introduction", "lines": [], "pages": set()}
     if current["lines"]:
         sections.append(current)
     return sections
@@ -510,7 +597,11 @@ def main(argv=None):
             print(f"! skipping {pdf.name}: duplicate of {manual['label']}")
             continue
         print(f"- {manual['label']}  ({pdf.name})")
-        manuals[manual["manual_id"]] = (pdf, extract_pages(pdf, manual["manual_id"], args.force, args.workers))
+        pages = extract_pages(pdf, manual["manual_id"], args.force, args.workers)
+        rotated = fix_rotated_pages(pdf, manual["manual_id"], pages)
+        if rotated:
+            print(f"    {rotated} sideways page(s) turned upright and re-read")
+        manuals[manual["manual_id"]] = (pdf, pages)
         labels[manual["manual_id"]] = manual
 
     if args.vision:

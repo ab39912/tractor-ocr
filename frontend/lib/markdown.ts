@@ -3,7 +3,15 @@
 
 export type Inline = { kind: "text"; text: string } | { kind: "bold"; text: string } | { kind: "cite"; page: number };
 export type ListItem = { n: number; inlines: Inline[]; children: Inline[][] };
-export type Block = { kind: "p"; inlines: Inline[] } | { kind: "ol" | "ul"; items: ListItem[] };
+export type Block =
+  | { kind: "p"; inlines: Inline[] }
+  | { kind: "ol" | "ul"; items: ListItem[] }
+  | { kind: "table"; header: Inline[][]; rows: Inline[][][] }
+  | { kind: "hr" };
+
+const isTableLine = (l: string) => /^\|.*\|$/.test(l);
+const isSeparator = (l: string) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(l);
+const cells = (l: string) => l.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 
 const CITE = /[\[【](?:p|pp|page)\.?\s*([\d,\s–\-]+)[\]】]/gi; // some models use 【】
 
@@ -33,14 +41,35 @@ export function parseInline(text: string): Inline[] {
 
 export function parseBlocks(text: string): Block[] {
   const blocks: Block[] = [];
-  for (const raw of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
     const line = raw.trim();
     if (!line) continue;
+
+    // Markdown table: a "| a | b |" line followed by a "|---|---|" separator.
+    // While streaming, a table whose separator hasn't arrived yet shows as text for a moment.
+    if (isTableLine(line) && i + 1 < lines.length && isSeparator(lines[i + 1].trim())) {
+      const header = cells(line).map(parseInline);
+      const rows: Inline[][][] = [];
+      i += 2;
+      while (i < lines.length && isTableLine(lines[i].trim())) {
+        rows.push(cells(lines[i].trim()).map(parseInline));
+        i++;
+      }
+      i--;
+      blocks.push({ kind: "table", header, rows });
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      blocks.push({ kind: "hr" });
+      continue;
+    }
     const indented = /^(\s{2,}|\t)/.test(raw);
     const ol = line.match(/^(\d+)[.)]\s+(.*)/);
     const ul = line.match(/^[-*•]\s+(.*)/);
     const prev = blocks[blocks.length - 1];
-    const prevList = prev && prev.kind !== "p" ? prev : null;
+    const prevList = prev && (prev.kind === "ol" || prev.kind === "ul") ? prev : null;
 
     // an indented bullet or number under a list item becomes a sub-point of that item
     if ((ol || ul) && indented && prevList) {

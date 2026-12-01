@@ -151,6 +151,23 @@ def _pdf_for(manual_id: str) -> Path | None:
     return _pdf_paths.get(manual_id)
 
 
+_rotations: dict[str, dict[int, int]] | None = None
+
+
+def _rotation(manual_id: str, page: int) -> int:
+    """Pages printed sideways (found by ingest.py) are drawn upright for zooming too."""
+    global _rotations
+    if _rotations is None:
+        _rotations = {}
+        for f in config.PAGES_DIR.glob("*.json"):
+            try:
+                pages = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            _rotations[f.stem] = {p["page"]: p["rotation"] for p in pages if p.get("rotation")}
+    return _rotations.get(manual_id, {}).get(page, 0)
+
+
 def _image_file(folder: Path, page: int) -> Path | None:
     for ext in (".jpg", ".png"):                  # deployed data uses JPEG, local ingest writes PNG
         f = folder / f"{page}{ext}"
@@ -184,6 +201,8 @@ def page_image(manual_id: str, page: int, hi: bool = False):
                             hi_dir.mkdir(parents=True, exist_ok=True)
                             found = hi_dir / f"{page}.jpg"
                             img = doc[page - 1].render(scale=HI_DPI / 72).to_pil().convert("RGB")
+                            if (rot := _rotation(manual_id, page)):
+                                img = img.rotate(-rot, expand=True)
                             img.save(found, "JPEG", quality=85, optimize=True)
                             del img
                     finally:

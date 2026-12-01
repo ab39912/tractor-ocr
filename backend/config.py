@@ -76,7 +76,7 @@ SYNONYMS = {
     "4wd": "front wheel drive", "four wheel": "front wheel drive 4wd", "tire": "tyre inflation",
     "tires": "tyre inflation", "oil can": "engine oil pressure warning lamp", "battery light": "charge warning lamp",
     "capacity": "quantity specification", "how much": "quantity capacity", "grease": "greasing points",
-    "every day": "daily inspection", "each day": "daily inspection", "before using": "before operation check list", "hst": "hydrostatic transmission", "headlight": "lamp bulb low beam", "headlights": "lamp bulb low beam", "loader": "front loader", "mower": "mid pto implement",
+    "oil change": "routine service schedule change oil interval hours", "change oil": "routine service schedule interval hours", "change the oil": "routine service schedule interval hours", "filter change": "routine service schedule replace filter interval hours", "every day": "daily inspection", "each day": "daily inspection", "before using": "before operation check list", "hst": "hydrostatic transmission", "headlight": "lamp bulb low beam", "headlights": "lamp bulb low beam", "loader": "front loader", "mower": "mid pto implement",
 }
 
 # Optional dense embeddings (pip install sentence-transformers). Falls back to

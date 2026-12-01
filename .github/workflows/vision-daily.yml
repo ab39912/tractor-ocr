@@ -1,0 +1,100 @@
+# Daily: continue the Gemini vision passes on the free tier, then publish the new data.
+#
+# Each run downloads the current data package (release data-v1), re-reads more low-quality pages
+# with Gemini, and - only if something new was transcribed - re-packs the data, replaces the
+# release file and asks Render to redeploy. Once every page is done, runs change nothing.
+#
+# Repository secrets needed (Settings -> Secrets and variables -> Actions):
+#   VISION_API_KEY      Gemini key from aistudio.google.com
+#   RENDER_DEPLOY_HOOK  Render -> tractchat-api -> Settings -> Deploy Hook (a URL)
+name: Daily vision pass
+
+on:
+  schedule:
+    - cron: "30 9 * * *"        # 09:30 UTC = 4:30 AM Eastern, after Gemini's daily quota resets
+  workflow_dispatch: {}          # also allows "Run workflow" by hand from the Actions tab
+
+permissions:
+  contents: write                # to replace the release file
+
+concurrency:
+  group: vision-daily
+  cancel-in-progress: false
+
+jobs:
+  vision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      VISION_API_KEY: ${{ secrets.VISION_API_KEY }}
+      DATA_REPO: ${{ github.repository }}
+      DATA_TAG: data-v1
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr > /dev/null   # orientation check
+          pip install -r requirements.txt
+
+      - name: Download current data
+        run: python scripts/fetch_data.py
+
+      - name: Progress before
+        id: before
+        run: |
+          python scripts/vision_status.py
+          echo "count=$(python scripts/vision_status.py --count)" >> "$GITHUB_OUTPUT"
+
+      # The stronger model for schedule/spec pages (~20 pages/day on the free tier). A daily-quota
+      # stop is normal; "|| true" keeps going so the other pass and the publish step still run.
+      - name: Vision pass - schedule/spec pages (gemini-3.5-flash)
+        run: python ingest.py --vision --vision-tables-only --no-index || true
+        env:
+          VISION_MODEL: gemini-3.5-flash
+          VISION_DPI: "250"
+
+      - name: Vision pass - other pages (gemini-3.5-flash-lite)
+        run: python ingest.py --vision --vision-skip-tables --no-index || true
+        env:
+          VISION_MODEL: gemini-3.5-flash-lite
+
+      - name: Progress after
+        id: after
+        run: |
+          python scripts/vision_status.py
+          echo "count=$(python scripts/vision_status.py --count)" >> "$GITHUB_OUTPUT"
+
+      - name: Rebuild chunks and check retrieval
+        if: steps.after.outputs.count != steps.before.outputs.count
+        run: |
+          python ingest.py
+          python eval/run_eval.py
+
+      - name: Publish new data
+        if: steps.after.outputs.count != steps.before.outputs.count
+        run: |
+          python scripts/pack_data.py
+          gh release upload data-v1 dist/tractchat-data.tar --clobber
+
+      - name: Redeploy Render
+        if: steps.after.outputs.count != steps.before.outputs.count
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK" > /dev/null && echo "Render deploy triggered"; \
+          else echo "No RENDER_DEPLOY_HOOK secret: redeploy Render by hand"; fi
+
+      - name: Nothing new
+        if: steps.after.outputs.count == steps.before.outputs.count
+        run: echo "No new pages transcribed today (all done, or the quota was already used)."

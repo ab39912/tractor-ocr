@@ -102,6 +102,14 @@ button, select, input { font: inherit; color: inherit; }
   width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
   font-size: .75rem; font-weight: 700; display: grid; place-items: center;
 }
+/* tables in answers (e.g. service intervals): scroll sideways on a phone instead of squashing */
+.answer .table-wrap { overflow-x: auto; margin: 0 0 12px; border-radius: 14px; background: var(--bg); }
+.answer table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+.answer th, .answer td { text-align: left; vertical-align: top; padding: 10px 14px; }
+.answer th { font-size: .8125rem; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.answer tbody tr { border-top: 1px solid var(--hairline); }
+.answer td:first-child { font-weight: 600; white-space: nowrap; }
+.answer hr { border: 0; border-top: 1px solid var(--hairline); margin: 14px 0; }
 /* sub-points under a step: plain bullets, no extra box */
 .answer ul.sub { margin: 6px 0 0; border-radius: 0; background: none; overflow: visible; }
 .answer ul.sub > li { padding: 3px 0 3px 16px; border: 0; }
