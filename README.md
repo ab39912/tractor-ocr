@@ -4,8 +4,9 @@
 
 [![CI](https://github.com/ab39912/tractor-ocr/actions/workflows/ci.yml/badge.svg)](https://github.com/ab39912/tractor-ocr/actions/workflows/ci.yml)
 
-**Live demo:** _add your Vercel link here_ · Try a question like
-`/?q=How+do+I+engage+4WD+on+the+2638`
+**Live demo:** [your-app.vercel.app](https://tractchat.vercel.app/)
+
+Try it: [How do I engage 4WD on the 2638?](https://your-app.vercel.app/?q=How+do+I+engage+4WD+on+the+2638) · [What does the oil pressure light mean on the 2645?](https://your-app.vercel.app/?q=What+does+the+oil+pressure+light+mean+on+the+2645) · [How often do I change the engine oil on the 6075?](https://your-app.vercel.app/?q=How+often+do+I+change+the+engine+oil+on+the+6075)
 
 An owner picks their tractor (or names it in the question), asks something like *"the oil can light
 came on, what do I do?"*, and gets a short answer written only from that model's manual, with page
