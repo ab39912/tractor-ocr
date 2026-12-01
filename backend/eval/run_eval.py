@@ -36,6 +36,8 @@ def main():
     ap.add_argument("--file", default=str(Path(__file__).with_name("questions.jsonl")))
     ap.add_argument("--answers", action="store_true", help="also evaluate generated answers (needs LLM key)")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--by-manual", action="store_true", help="also print hit@k per manual")
+    ap.add_argument("--json", help="write the scores to this JSON file (used by CI)")
     a = ap.parse_args()
 
     bot = SupportBot()
@@ -54,10 +56,24 @@ def main():
             (misses.append if rank is None else print)(f'  rank={rank}  "{r["q"]}"  expected {r["pages"]}  top3 {got}')
 
     n = len(ranks)
-    hit = lambda c: sum(1 for x in ranks if x and x <= c) / n
+    hit = lambda c, rs=ranks: sum(1 for x in rs if x and x <= c) / len(rs)
     mrr = sum(1 / x for x in ranks if x) / n
     print(f"\nRetrieval over {n} questions ({bot.retriever.vectors.kind} + BM25, k={k})")
     print(f"  hit@1 {hit(1):.0%}   hit@3 {hit(3):.0%}   hit@{k} {hit(k):.0%}   MRR {mrr:.2f}")
+    if a.by_manual or a.json:
+        per = {}
+        for r, rank in zip(inscope, ranks):
+            per.setdefault(r["manual_id"], []).append(rank)
+        report = {mid: {"n": len(rs), "hit@1": hit(1, rs), "hit@3": hit(3, rs), f"hit@{k}": hit(k, rs)}
+                  for mid, rs in sorted(per.items())}
+        if a.by_manual:
+            print(f"\n  {'manual':16} {'n':>3}  hit@1  hit@3  hit@{k}")
+            for mid, m in report.items():
+                print(f"  {mid:16} {m['n']:>3}  {m['hit@1']:5.0%}  {m['hit@3']:5.0%}  {m[f'hit@{k}']:5.0%}")
+        if a.json:
+            Path(a.json).write_text(json.dumps({"overall": {"n": n, "hit@1": hit(1), "hit@3": hit(3),
+                                                            f"hit@{k}": hit(k), "mrr": mrr},
+                                                "by_manual": report}, indent=1))
     if misses:
         print("  misses:")
         print("\n".join(misses))
