@@ -1,0 +1,11 @@
+{
+ "_note": "Minimum retrieval scores that CI enforces. Measured 2026-11-30 on the Codespace data: dev hit@3 100%, hit@6 100%; holdout hit@3 79%, hit@6 93%. Minimums sit about one to two questions below those, because rebuilding the index can move a borderline question by a rank. hit@1 is reported, not enforced. Raise these when search gets better; never lower them to make a change pass.",
+ "questions.jsonl": {
+  "hit@3": 0.97,
+  "hit@6": 0.97
+ },
+ "holdout.jsonl": {
+  "hit@3": 0.77,
+  "hit@6": 0.91
+ }
+}
