@@ -24,6 +24,18 @@ jobs:
     env:
       DATA_REPO: ${{ github.repository }}
       DATA_TAG: data-v1
+      # the storage tests also run against a real Postgres (the API tests use SQLite)
+      TEST_DATABASE_URL: postgresql://tractchat:tractchat@localhost:5432/tractchat
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tractchat
+          POSTGRES_PASSWORD: tractchat
+          POSTGRES_DB: tractchat
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tractchat" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 

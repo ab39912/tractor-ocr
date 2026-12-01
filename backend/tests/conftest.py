@@ -12,8 +12,12 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
-for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+import tempfile  # noqa: E402
+
+for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "RENDER", "ADMIN_USER", "ADMIN_PASSWORD"):
     os.environ.pop(key, None)
+# the API's logs go to a throwaway SQLite file, never to a real database
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="tractchat-test-"), "test.db")
 
 import config  # noqa: E402
 
@@ -82,4 +86,9 @@ def client(app_module):
 
         def post(self, path, body=None, **kw):
             return call(app_module.app, "POST", path, body, **kw)
+
+        def admin(self):
+            """Headers for an admin request (local default login admin / admin)."""
+            tok = self.post("/api/admin/login", {"username": "admin", "password": "admin"}).json()["token"]
+            return {"Authorization": f"Bearer {tok}"}
     return C()

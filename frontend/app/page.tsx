@@ -18,6 +18,43 @@ const SUGGESTIONS = [
 
 const uid = () => Math.random().toString(36).slice(2);
 
+// The conversation lives in this browser tab (sessionStorage): it survives a refresh and is gone
+// when the tab closes. Nothing extra is sent to the server.
+const SESSION_KEY = "tractchat-chat-v1";
+type Saved = { messages: Message[]; selected: string };
+
+function loadSession(): Saved | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Saved;
+    // an answer that was still streaming when the page closed is kept as far as it got
+    const messages = (saved.messages || []).map((m) =>
+      m.pending ? { ...m, pending: false, content: m.content ? m.content + " …(interrupted)" : "", error: m.content ? undefined : "interrupted" } : m,
+    );
+    return { messages, selected: saved.selected || "" };
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(saved: Saved) {
+  try {
+    // only ever writes; clearing happens in clearSession (the logo), never as a side effect
+    if (saved.messages.length) sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+  } catch {
+    // storage full or blocked (private mode): the chat still works, it just won't survive a refresh
+  }
+}
+
+function clearSession() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // nothing to clear
+  }
+}
+
 export default function ChatPage() {
   const [manuals, setManuals] = useState<ManualOption[]>([]);
   const [llm, setLlm] = useState<string>("");
@@ -31,6 +68,43 @@ export default function ChatPage() {
   const logRef = useRef<HTMLElement>(null);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+  const restored = useRef(false);
+
+  // restore after the first render (sessionStorage only exists in the browser)
+  useEffect(() => {
+    const saved = loadSession();
+    if (saved) {
+      setMessages(saved.messages);
+      if (saved.selected) setSelected(saved.selected);
+    }
+    restored.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!restored.current) return;
+    // skip the writes while an answer streams in; it is saved once it finishes
+    if (messages.some((m) => m.pending && m.content)) return;
+    saveSession({ messages, selected });
+  }, [messages, selected]);
+
+  // refreshing in the middle of an answer: keep what has arrived so far
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  useEffect(() => {
+    const onHide = () => restored.current && saveSession({ messages: messagesRef.current, selected: selectedRef.current });
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
+
+  const newChat = () => {
+    abortRef.current?.abort();
+    setMessages([]);
+    setInput("");
+    setViewer(null);
+    clearSession();
+    logRef.current?.scrollTo({ top: 0 });
+    document.getElementById("q")?.focus();
+  };
 
   const labelOf = (id: string) => manuals.find((m) => m.manual_id === id)?.label ?? id;
 
@@ -73,7 +147,7 @@ export default function ChatPage() {
         }
         await readNdjson(res.body, (ev) => {
           if (ev.type === "meta") {
-            update(botId, { sources: ev.sources, manualId: ev.manual_id, mode: ev.mode });
+            update(botId, { sources: ev.sources, manualId: ev.manual_id, mode: ev.mode, chatId: ev.chat_id });
             if (ev.manual_id) setSelected(ev.manual_id); // show which manual answered
           } else if (ev.type === "delta") {
             update(botId, (m) => ({ content: m.content + ev.text }));
@@ -135,6 +209,8 @@ export default function ChatPage() {
     const q = new URLSearchParams(window.location.search).get("q");
     if (q) {
       demoAsked.current = true;
+      // drop ?q= from the address so a refresh doesn't ask it again
+      window.history.replaceState(null, "", window.location.pathname);
       ask(q);
     }
   }, [manuals, ask]);
@@ -148,7 +224,9 @@ export default function ChatPage() {
     await fetch("/backend/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: m.question ?? "", answer: m.content, manual_id: m.manualId ?? null, rating }),
+      body: JSON.stringify({
+        chat_id: m.chatId ?? null, question: m.question ?? "", answer: m.content, manual_id: m.manualId ?? null, rating,
+      }),
     }).catch(() => undefined);
   };
 
@@ -169,14 +247,15 @@ export default function ChatPage() {
   return (
     <div className="app">
       <header className="topbar glass">
-        <div className="brand">
+        <button type="button" className="brand brand-button press" onClick={newChat}
+          title="New chat" aria-label="TractChat: start a new chat">
           <div className="brand-mark" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2"
               strokeLinecap="round" strokeLinejoin="round"><circle cx="7" cy="17" r="3" /><circle cx="18" cy="16" r="4" />
               <path d="M10 17h4M5 14V8h7l2 4h4" /></svg>
           </div>
           <span className="brand-name">TractChat</span>
-        </div>
+        </button>
         <div className="spacer" />
         {llm === "none" && <span className="badge">Excerpt mode</span>}
         <label htmlFor="model" className="sr-only">Tractor model</label>
@@ -196,6 +275,7 @@ export default function ChatPage() {
         <div className="intro">
           <h1>Ask your manual</h1>
           <p>Every answer comes from {manualName}, with the page it came from.</p>
+          <p className="fineprint">Questions and ratings are saved for 90 days to improve answers. Please don&rsquo;t include personal details.</p>
         </div>
 
         {loadError && (

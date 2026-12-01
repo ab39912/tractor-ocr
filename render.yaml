@@ -28,6 +28,19 @@ services:
         value: openai/gpt-oss-120b
       - key: OPENAI_API_KEY
         sync: false
+      # chat logs and feedback (Neon Postgres). Without it, logs go to a SQLite file that is
+      # wiped on every deploy.
+      - key: DATABASE_URL
+        sync: false
+      - key: LOG_RETENTION_DAYS
+        value: "90"
+      # admin page login. Without both, /admin is turned off on Render.
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_SECRET            # signs admin sessions; a stable value keeps you signed in across restarts
+        generateValue: true
       # keep memory inside the free plan's 512 MB; limit questions per visitor
       - key: HI_DPI
         value: "250"

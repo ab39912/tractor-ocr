@@ -77,3 +77,22 @@ codespace first: right-click the file → Download) → **Publish**.
 | `/api/health` works but the Vercel site says it can't reach the service | `BACKEND_URL` in Vercel (https, no trailing slash), then redeploy Vercel |
 | Answers are raw manual lines | `OPENAI_API_KEY` / `LLM_PROVIDER` on Render; check Render logs for `[LLM error]` |
 | Render restarts with "out of memory" | lower `HI_DPI` to 200 |
+
+## Chat logs and the admin page
+
+Every answer is saved (question, answer, manual, outcome, response time, sources) together with
+any thumbs up/down. Visitors are stored only as a salted hash of their IP. Rows older than
+`LOG_RETENTION_DAYS` (default 90) are deleted.
+
+- **Locally** logs go to `backend/data/tractchat.db` (SQLite) and the admin page at
+  http://localhost:3000/admin signs in with **admin / admin**.
+- **On Render** set these in the service's Environment tab:
+
+| Key | Value |
+|---|---|
+| `DATABASE_URL` | Neon connection string (neon.tech, free tier: New project, then Connect, then copy the `postgresql://...?sslmode=require` URL) |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | your admin login. Without both, the admin API is turned off on Render |
+| `ADMIN_SECRET` | any long random string; keeps you signed in across restarts |
+
+Without `DATABASE_URL` the logs go to a SQLite file on Render's disk, which is wiped on every
+deploy; the admin page shows a warning when that is the case.
