@@ -1,124 +1,202 @@
-# Tractor Support Assistant
+# TractChat
 
-A support chatbot that answers tractor owners' questions from Mahindra operator manuals.
-It finds the right section of the right model's manual, writes a grounded answer with page
-citations, and streams it into a Next.js chat UI. Clicking a citation opens that manual page
-next to the chat.
+**A support assistant that answers tractor owners' questions from Mahindra operator manuals, with the page each answer came from.**
 
-**Stack:** Next.js 15 + React 19 + TypeScript (UI) · FastAPI (API) · Tesseract OCR and a
-vision LLM (ingestion) · BM25 + vector hybrid search · Claude or OpenAI (answers)
+[![CI](https://github.com/ab39912/tractor-ocr/actions/workflows/ci.yml/badge.svg)](https://github.com/ab39912/tractor-ocr/actions/workflows/ci.yml)
 
-```
- Browser ──► Next.js :3000 ──/api/chat (stream)──► FastAPI :8000 ──► SupportBot
-              │  /backend/* (proxy)                                     │
-              └──────────────────────────────────────────────────────►  ├─ pick manual (model detection)
-                                                                         ├─ hybrid search (BM25 + vectors, RRF)
- PDFs ──► ingest.py: text or OCR ──► section chunks ──► index           └─ LLM answer, [p. N] citations, streamed
-```
+**Live demo:** _add your Vercel link here_ · Try a question like
+`/?q=How+do+I+engage+4WD+on+the+2638`
 
-## Run it in GitHub Codespaces
+An owner picks their tractor (or names it in the question), asks something like *"the oil can light
+came on, what do I do?"*, and gets a short answer written only from that model's manual, with page
+citations. Clicking a citation opens the scanned manual page beside the chat, where it can be
+zoomed. If the manual doesn't cover the question, TractChat says so instead of guessing.
 
-1. **Create a repo.** Push this folder to a new GitHub repository. Make it private if you
-   commit the manual PDFs, since those are Mahindra's copyrighted documents.
-   `.gitignore` already leaves out the PDFs and the generated `backend/data/` folder.
-2. **Add your API key as a Codespaces secret.** Go to GitHub → Settings → Codespaces →
-   Secrets → New secret, named `ANTHROPIC_API_KEY`, and give this repository access.
-   (Or use `OPENAI_API_KEY` and also add `LLM_PROVIDER` = `openai`.)
-   Without a key, the app runs in "excerpt mode" and shows manual excerpts instead of written answers.
-3. **Open the codespace.** Go to Code → Codespaces → Create codespace on main. The first
-   start takes about 3–5 minutes: it installs Tesseract, the Python packages and the npm packages.
-4. **Add the manuals.** Drag your PDFs from your computer into `backend/manuals/` in the
-   VS Code file explorer. Keep Mahindra's file names (`1626-Operator-Manual.pdf`,
-   `Max-Series-Operator-Manual.pdf`, …), because `backend/config.py` matches manuals by file name.
-5. **Build the index.**
-   ```bash
-   cd backend
-   python ingest.py --workers 2
-   python ingest.py --vision      # optional, recommended: re-reads table pages (~cents/page, needs a key)
-   cd ..
-   ```
-   Scanned manuals take about 1–2 minutes each on a 2-core codespace. Results are cached
-   in `backend/data/`.
-6. **Start the app.**
-   ```bash
-   ./dev.sh
-   ```
-   Codespaces opens port 3000 in your browser. Port 8000 is the API, with interactive docs at `/docs`.
+## Highlights
 
-If you added the secret after the codespace was created, rebuild or restart the codespace
-so the key is picked up. Run `echo ${ANTHROPIC_API_KEY:0:7}` to check that it's set.
+- **15 scanned manuals, 1,789 pages.** The PDFs are image scans with no text layer, so every page
+  is OCR'd with Tesseract, and tables (maintenance schedules, spec sheets) are re-read with a
+  vision model.
+- **Right manual, every time.** Specs differ between models, so answers come only from the
+  matching manual. The model is detected from the question ("my 5155 won't start"), the picker,
+  or earlier turns. If it can't tell, it asks instead of mixing manuals.
+- **Grounded answers with citations.** Hybrid search (BM25 + vectors, fused with Reciprocal Rank
+  Fusion) finds the passages, and the LLM is instructed to use only those passages and cite
+  `[p. N]` for every fact, including warnings.
+- **Measured, not guessed.** A 141-question held-out test set across 14 manuals, run in CI on
+  every push. A change that lowers retrieval accuracy fails the build.
+- **Built to run for free.** Next.js on Vercel, FastAPI on Render's free tier (the search index
+  was slimmed from 574 MB to a 252 MB peak to fit in 512 MB), Groq for answers.
+- **Operable.** Conversations and thumbs up/down are logged (Postgres in production) and
+  reviewed on a password-protected admin page. Visitor IPs are stored only as salted hashes and
+  logs are deleted after 90 days.
 
-## Run it on your own machine
+## How it works
 
-Requires Python 3.10+, Node 20+ and Tesseract
-(`brew install tesseract` / `sudo apt install tesseract-ocr` /
-[Windows installer](https://github.com/UB-Mannheim/tesseract/wiki), then set `TESSERACT_CMD`).
-```bash
-pip install -r backend/requirements.txt
-(cd frontend && npm install)
-(cd backend && python ingest.py)
-export ANTHROPIC_API_KEY=sk-ant-...
-./dev.sh
+```mermaid
+flowchart LR
+    subgraph Ingestion [Ingestion, offline]
+        PDF[Scanned PDFs] --> OCR[Tesseract OCR<br/>rotation fix, quality score]
+        OCR --> VIS[Vision model re-reads<br/>tables and low-quality pages]
+        VIS --> CH[Section-aware chunks<br/>with page markers]
+        CH --> IDX[(BM25 + TF-IDF/LSA index)]
+    end
+    subgraph Serving [Serving]
+        U[Browser] --> FE[Next.js UI<br/>Vercel]
+        FE -->|stream| API[FastAPI<br/>Render]
+        API --> R[Pick manual, then<br/>hybrid search + RRF]
+        R --> IDX
+        R --> LLM[LLM answer with<br/>page citations]
+        API --> DB[(Postgres logs<br/>+ feedback)]
+    end
 ```
 
-## Project layout
+**1. Reading the manuals** (`backend/ingest.py`)
+- Each page is rendered at 300 dpi and OCR'd. Pages printed sideways are detected with Tesseract's
+  orientation check and turned upright.
+- Every page gets a text-quality score. The worst pages and all table pages are sent to a vision
+  model (Gemini), which transcribes grids such as maintenance schedules one item per line, with
+  their hour intervals.
+- Text is split by the manual's own headings into sections, then into windows of about 300 words
+  with overlap. Page markers like `[p.35]` stay inside the text so the model can cite the exact page
+  even when a section spans several.
+- Repeated headers and footers are removed, and OCR noise is filtered out of headings.
 
-```
-.devcontainer/          Codespaces: Python 3.12 + Node 22 + Tesseract, ports 3000/8000
-dev.sh                  starts API + UI together
-backend/
-  config.py             manual ↔ model mapping, aliases, synonyms, settings
-  ingest.py             PDF → text/OCR (+ optional vision pass) → section chunks → index
-  retrieval.py          BM25 + vectors (sentence-transformers or TF-IDF/LSA), rank fusion
-  bot.py                model resolution, grounding prompt, refusals, streaming events
-  llm.py                Anthropic / OpenAI over HTTPS, streaming, page transcription
-  api.py                FastAPI: /api/chat, /api/chat/stream, /api/models, /api/page, /api/feedback
-  eval/                 question set + hit@k / MRR / answer checks
-frontend/
-  app/page.tsx          chat UI: model picker, streaming, citations, page viewer, feedback
-  app/api/chat/route.ts streams the answer through from FastAPI
-  next.config.mjs       proxies /backend/* to FastAPI (no CORS, one public port)
-  lib/                  NDJSON stream reader, safe markdown parsing (no innerHTML)
-  components/           Answer, PageViewer
-```
+**2. Finding the passages** (`backend/retrieval.py`)
+- **BM25** catches exact tokens that matter in manuals: `SAE 10W-30`, `540 rpm`, part numbers.
+- **TF-IDF + LSA vectors** catch paraphrases ("the light with the oil can" finds "engine oil
+  pressure warning lamp").
+- Both rankings are fused with **Reciprocal Rank Fusion**, searched only within the chosen manual.
+  A small synonym table maps owner wording to manual wording ("oil change" also searches the
+  service schedule).
 
-## How it works (talking points for interviews)
-
-- **Scanned PDFs.** Pages without a text layer are rendered at 300 dpi and OCR'd. Each page
-  gets a quality score, and low scorers (tables, spec sheets) can be re-transcribed by a vision LLM.
-- **Section-aware chunking.** Chunks follow the manual's own headings, carry chapter context
-  ("Troubleshooting › Engine System"), and keep DANGER/WARNING boxes with their procedure.
-- **One model's manual per answer.** The model comes from the picker, the question or the
-  conversation. Otherwise the bot asks. If a named model's manual isn't loaded, it says so
-  instead of answering from another tractor's manual.
-- **Hybrid retrieval.** BM25 handles exact tokens (part numbers, "10W-30"), vectors handle
-  paraphrase, and Reciprocal Rank Fusion merges them. A synonym table maps owner phrasing to
-  manual phrasing ("tiller" → "rotavator").
-- **Grounded generation.** Temperature 0, answer only from the excerpts, cite pages, refuse
-  and refer to the dealer when the manual doesn't cover it.
-- **Streaming.** FastAPI emits NDJSON events (`meta` with sources, `delta` text chunks,
-  `done`). A Next.js route handler passes the stream through unbuffered. A Stop button
-  cancels both the browser and the backend request.
-- **Feedback loop.** 👍/👎 on each answer is appended to `backend/data/feedback.jsonl`.
-  The 👎 questions become your next evaluation set.
+**3. Answering** (`backend/bot.py`, `backend/llm.py`)
+- The top 6 passages go to the LLM with rules: use only these excerpts, cite pages, include any
+  relevant warning, give procedures as numbered steps, and say "I couldn't find that" rather
+  than guess.
+- Answers stream to the browser as they are written.
+- If the LLM is down or out of quota, the user still gets the most relevant manual lines with
+  their pages instead of an error.
 
 ## Evaluation
 
+Retrieval is scored by whether a passage from the correct manual page appears in the results.
+The correct pages were chosen by reading the manuals, not from TractChat's own output.
+
+| Question set | Questions | Top 1 | Top 3 | Top 6 (sent to the LLM) | MRR |
+|---|---|---|---|---|---|
+| **Held-out** (14 manuals, never used for tuning) | 141 | 61% | 79% | 93% | 0.72 |
+| Development (eMax 20S, used while tuning) | 35 | 83% | 100% | 100% | 0.91 |
+
+The held-out set is the honest number. The development set was used to tune search, so it
+overstates accuracy and is only there to catch regressions.
+
+Where it misses: engine-starting procedures, troubleshooting tables and some maintenance-schedule
+grids, which are the pages OCR reads worst. That is the target for the next round of work
+(see Roadmap).
+
 ```bash
 cd backend
-python eval/run_eval.py              # retrieval: hit@1/3/k, MRR
-python eval/run_eval.py --answers    # + citation, fact and refusal checks (uses the LLM)
+python eval/run_eval.py --file eval/holdout.jsonl --by-manual   # per-manual breakdown
+python eval/gate.py                                              # what CI runs
 ```
 
-eMax 20S, 35 questions, TF-IDF/LSA + BM25: **hit@1 71%, hit@3 97%, hit@6 100%, MRR 0.84.**
-These questions were written during development and the synonym list was partly tuned on
-them. Before quoting numbers, have someone else write 30+ new questions per manual into
-`eval/holdout.jsonl` and report `python eval/run_eval.py --file eval/holdout.jsonl`.
+## Testing and CI
 
-## Deploying (after Codespaces)
+Every push and pull request runs `.github/workflows/ci.yml`:
 
-- **Frontend:** Vercel. Set `BACKEND_URL` to the API's public URL.
-- **API:** Render, Railway or Fly.io, from the `backend/` folder:
-  `uvicorn api:app --host 0.0.0.0 --port $PORT`.
-  Ship `backend/data/`, the built index, with it, or run `ingest.py` in the build step.
-- Before making it public, add a rate limit and keep the API key server-side only (it already is).
+- **Backend:** downloads the published data package, builds the index, runs the test suite
+  (manual detection, refusals, the no-LLM fallback, every API endpoint, the rate limit, admin
+  login, and log storage against a real Postgres), then the **retrieval quality gate**, which
+  fails if top-3 or top-6 accuracy drops below the minimums in `backend/eval/thresholds.json`.
+- **Frontend:** production build and strict TypeScript check.
+
+Tests use no API keys, so CI costs nothing.
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Frontend | Next.js 15, React 19, TypeScript, Motion |
+| API | FastAPI, streaming NDJSON, per-visitor rate limiting |
+| Ingestion | pypdfium2, Tesseract OCR, Gemini (vision transcription) |
+| Search | BM25 and TF-IDF/LSA (scikit-learn), Reciprocal Rank Fusion |
+| Answers | Any OpenAI-compatible API (deployed with Groq, `openai/gpt-oss-120b`) or Anthropic |
+| Storage | Postgres (Neon) in production, SQLite locally |
+| Hosting | Vercel (frontend), Render (API), GitHub Releases (data package) |
+| CI | GitHub Actions: tests, retrieval quality gate, daily vision-transcription job |
+
+## Repository layout
+
+```
+backend/
+  api.py            FastAPI app: chat, streaming, page images, feedback, admin
+  bot.py            picks the manual, retrieves, builds the prompt, answers
+  retrieval.py      BM25 + vector index and hybrid search
+  ingest.py         OCR, vision transcription, chunking
+  llm.py            LLM and vision API calls (OpenAI-compatible or Anthropic)
+  store.py          chat and feedback logs (Postgres or SQLite)
+  config.py         manuals, model aliases, synonyms, settings
+  eval/             question sets, run_eval.py, gate.py, thresholds.json
+  tests/            pytest suite
+  scripts/          pack/fetch the data package, vision progress
+frontend/
+  app/page.tsx      chat UI
+  app/admin/        admin dashboard
+  components/       answer renderer, manual page viewer
+.github/workflows/  CI and the daily vision job
+render.yaml         Render blueprint for the API
+```
+
+## Run it locally (GitHub Codespaces)
+
+1. **Open a codespace** on this repo (Code, then Codespaces, then Create). Setup installs
+   Tesseract, the Python packages and the npm packages.
+2. **Add an LLM key as Codespaces secrets** (GitHub Settings, then Codespaces, then Secrets),
+   for example Groq:
+
+   | Secret | Value |
+   |---|---|
+   | `LLM_PROVIDER` | `openai` |
+   | `OPENAI_API_KEY` | your Groq key |
+   | `OPENAI_BASE_URL` | `https://api.groq.com/openai/v1` |
+   | `OPENAI_MODEL` | `openai/gpt-oss-120b` |
+
+   Without a key, TractChat runs in excerpt mode and shows manual lines instead of written answers.
+3. **Get the data**, either way:
+   - Download the published package: `cd backend && DATA_REPO=ab39912/tractor-ocr python scripts/fetch_data.py && python retrieval.py`
+   - Or build it yourself: put the manual PDFs in `backend/manuals/` and run `python ingest.py --workers 2`
+     (about 1 to 2 minutes per manual). `python ingest.py --vision` re-reads table pages
+     and needs `VISION_API_KEY`.
+4. **Start it:** `./dev.sh` from the repo root. The UI is on port 3000, the API on port 8000
+   (interactive docs at `/docs`). Open port 3000 in a browser tab from the Ports panel.
+5. **Admin page:** `/admin`, signing in with `admin` / `admin` locally.
+
+## Deploy
+
+The frontend goes on Vercel (root directory `frontend`, with `BACKEND_URL` set to the API's URL)
+and the API on Render from `render.yaml`. The OCR output, index inputs and page images are packed
+into a single file attached to a GitHub Release, which Render downloads at build time.
+Step-by-step instructions, including the database and admin settings, are in [DEPLOY.md](DEPLOY.md).
+
+## Limitations
+
+- Accuracy depends on OCR. Dense tables and faint scans are the weakest pages, and the vision
+  pass is still working through them.
+- Search uses TF-IDF/LSA vectors rather than neural embeddings, to fit the free 512 MB server.
+- Answers cover only what is in the 15 loaded manuals. Anything else gets a "couldn't find
+  that, please contact your dealer" reply.
+- The free Render instance sleeps when idle, so the first question after a quiet period waits
+  up to a minute while it wakes. The UI says so while it waits.
+
+## Roadmap
+
+- Neural embeddings through a hosted API, plus a reranker, aimed at the held-out misses above.
+- Answer-level evaluation: checking that cited pages actually support each answer.
+- Turning thumbs-down conversations from the admin page into new test questions.
+
+## Notes
+
+The operator manuals are Mahindra's copyrighted documents. They are not stored in this
+repository: the deployed app downloads its data package at build time. This is an independent
+project and is not affiliated with or endorsed by Mahindra.
